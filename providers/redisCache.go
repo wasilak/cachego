@@ -55,8 +55,10 @@ func (c *RedisCache) Init() error {
 	defer span.End()
 
 	client := redis.NewClient(&redis.Options{
-		Addr: c.Address,
-		DB:   c.DB,
+		Addr:      c.Address,
+		DB:        c.DB,
+		Password:  c.Config.RedisPassword,
+		TLSConfig: c.Config.RedisTLS,
 	})
 
 	// The client connects lazily, so check now that the server answers. Otherwise a wrong

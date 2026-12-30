@@ -2,6 +2,7 @@ package config
 
 import (
 	"context"
+	"crypto/tls"
 	"time"
 
 	"go.opentelemetry.io/otel/trace"
@@ -19,6 +20,9 @@ import (
 // Redis server that the cache will connect to.
 // @property {int} RedisDB - RedisDB is an integer property that represents the database number to be
 // used for caching in Redis.
+// @property {string} RedisPassword - The password for Redis AUTH. Empty means no authentication.
+// @property {*tls.Config} RedisTLS - When set, the Redis or Valkey connection uses TLS with this
+// configuration. Nil means a plain connection.
 // @property {string} Path - The `Path` property is a string that represents the file path where the
 // cache data will be stored.
 type Config struct {
@@ -26,10 +30,14 @@ type Config struct {
 	Expiration string
 	RedisHost  string
 	RedisDB    int
-	Path       string
-	TTL        time.Duration
-	Tracer     trace.Tracer
-	CTX        context.Context
+	// RedisPassword is sent with AUTH. Empty means no authentication.
+	RedisPassword string
+	// RedisTLS enables TLS for Redis and Valkey when non-nil.
+	RedisTLS *tls.Config
+	Path     string
+	TTL      time.Duration
+	Tracer   trace.Tracer
+	CTX      context.Context
 }
 
 // Defaults returns the built-in default configuration as a new value each time.

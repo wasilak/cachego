@@ -10,8 +10,8 @@ Multi-provider Caching library I've come up with in order unify my apps.
 | ----------------- | -------------------------------- | ----------------------------------- |
 | `memory`          | In-process memory (go-cache)     | `Expiration`                        |
 | `file`, `badger`  | Local files (Badger)             | `Path`, `Expiration`                |
-| `redis`           | Redis                            | `RedisHost`, `RedisDB`, `Expiration` |
-| `valkey`          | Valkey (uses the Redis client)   | `RedisHost`, `RedisDB`, `Expiration` |
+| `redis`           | Redis                            | `RedisHost`, `RedisDB`, `RedisPassword`, `RedisTLS`, `Expiration` |
+| `valkey`          | Valkey (uses the Redis client)   | `RedisHost`, `RedisDB`, `RedisPassword`, `RedisTLS`, `Expiration` |
 
 Example with Valkey:
 
@@ -63,7 +63,7 @@ A call that fails because of the arguments (unknown `Type`, bad or negative `Exp
 
 Each `CacheInit` call closes the instance from the previous call first, because Badger allows only one open database per directory. Keep using the instance you got from the latest call. If the backend of the new call cannot start, `CacheInstance` is `nil`, the old instance stays closed, and `config.DefaultConfig` keeps its previous value. Only a call that succeeds updates `config.DefaultConfig`.
 
-Several goroutines may call `CacheInit`, but read the current instance with `cachego.GetCacheInstance()`. Reading the `CacheInstance` variable directly is not synchronised with `CacheInit`.
+Several goroutines may call `CacheInit`, but read the current instance with `cachego.GetCacheInstance()`. Reading the `CacheInstance` variable directly is not synchronised with `CacheInit`. The same holds for `config.DefaultConfig`: use `cachego.GetDefaultConfig()` to read it.
 
 ## Expiration and context
 
