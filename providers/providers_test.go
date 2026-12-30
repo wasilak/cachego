@@ -253,3 +253,18 @@ func TestRedisInitFailsWhenServerIsUnreachable(t *testing.T) {
 		t.Fatal("Init should fail when the server is unreachable")
 	}
 }
+
+// A Get on a missing key must not write: it used to delete the key in a write transaction on every miss.
+func TestBadgerMissDoesNotWrite(t *testing.T) {
+	p, _ := badgerFactory(t)
+	c := p.(*providers.BadgerCache)
+	before := c.Cache.MaxVersion()
+	for range 3 {
+		if _, found, err := c.Get(uniqueKey(t, "absent")); err != nil || found {
+			t.Fatalf("Get = (found=%v, err=%v), want miss", found, err)
+		}
+	}
+	if after := c.Cache.MaxVersion(); after != before {
+		t.Fatalf("MaxVersion %d -> %d: a miss wrote to the database", before, after)
+	}
+}

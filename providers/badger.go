@@ -62,14 +62,17 @@ func (c *BadgerCache) Get(cacheKey string) ([]byte, bool, error) {
 	_, span := c.Config.Tracer.Start(c.Config.CTX, "Get")
 	defer span.End()
 
-	item, ttl, err := c.retrieveFromCache(cacheKey)
+	item, ttl, found, err := c.retrieveFromCache(cacheKey)
 	if err != nil {
 		return item, false, err
 	}
 
-	now := time.Now()
+	if !found {
+		return item, false, nil
+	}
 
-	if ttl.Unix() <= now.Unix() {
+	// A zero ttl means no expiry. Compare with full precision: whole seconds would expire an item up to 1s early.
+	if !ttl.IsZero() && !time.Now().Before(ttl) {
 		// The key is expired either way, so a failed cleanup must not turn the miss into an error.
 		if err := c.delete(cacheKey); err != nil {
 			slog.ErrorContext(c.Config.CTX, "failed to delete expired key", "key", cacheKey, slog.Any("error", err))
@@ -90,8 +93,11 @@ func (c *BadgerCache) Set(cacheKey string, item []byte) error {
 	_, span := c.Config.Tracer.Start(c.Config.CTX, "Set")
 	defer span.End()
 
-	// Serialize the ttl to bytes
-	ttl := time.Now().Add(c.Config.TTL)
+	// Serialize the ttl to bytes. A TTL of 0 means no expiry: store the zero time.
+	var ttl time.Time
+	if c.Config.TTL > 0 {
+		ttl = time.Now().Add(c.Config.TTL)
+	}
 	ttlBytes, err := json.Marshal(ttl)
 	if err != nil {
 		return err
@@ -128,13 +134,18 @@ func (c *BadgerCache) GetItemTTL(cacheKey string) (time.Duration, bool, error) {
 
 	var difference time.Duration
 
-	_, ttl, err := c.retrieveFromCache(cacheKey)
+	_, ttl, found, err := c.retrieveFromCache(cacheKey)
 	if err != nil {
 		return difference, false, err
 	}
 
-	if ttl.IsZero() {
+	if !found {
 		return difference, false, nil
+	}
+
+	// No expiry: Redis reports the same as 0.
+	if ttl.IsZero() {
+		return difference, true, nil
 	}
 
 	now := time.Now()
@@ -154,8 +165,9 @@ func (c *BadgerCache) ExtendTTL(cacheKey string, item []byte) error {
 }
 
 // The `retrieveFromCache` function is used to retrieve an item from the cache based on a given cache
-// key. It takes a cache key as input and returns a `BadgerItem` struct and an error.
-func (c *BadgerCache) retrieveFromCache(cacheKey string) ([]byte, time.Time, error) {
+// key. It takes a cache key as input and returns the content, the expiry time (zero: no expiry), whether
+// the key exists, and an error.
+func (c *BadgerCache) retrieveFromCache(cacheKey string) ([]byte, time.Time, bool, error) {
 	txn := c.Cache.NewTransaction(false)
 	defer txn.Discard()
 
@@ -165,9 +177,9 @@ func (c *BadgerCache) retrieveFromCache(cacheKey string) ([]byte, time.Time, err
 	itemTTL, err := txn.Get([]byte(fmt.Sprintf("%s_ttl", cacheKey)))
 	if err != nil {
 		if err == badger.ErrKeyNotFound {
-			return itemValue, ttl, nil
+			return itemValue, ttl, false, nil
 		}
-		return itemValue, ttl, err
+		return itemValue, ttl, false, err
 	}
 
 	err = itemTTL.Value(func(val []byte) error {
@@ -179,15 +191,12 @@ func (c *BadgerCache) retrieveFromCache(cacheKey string) ([]byte, time.Time, err
 	})
 
 	if err != nil {
-		return itemValue, ttl, err
+		return itemValue, ttl, false, err
 	}
 
 	itemContent, err := txn.Get([]byte(fmt.Sprintf("%s_content", cacheKey)))
 	if err != nil {
-		if err == badger.ErrKeyNotFound {
-			return itemValue, ttl, err
-		}
-		return itemValue, ttl, err
+		return itemValue, ttl, false, err
 	}
 
 	err = itemContent.Value(func(val []byte) error {
@@ -196,10 +205,10 @@ func (c *BadgerCache) retrieveFromCache(cacheKey string) ([]byte, time.Time, err
 	})
 
 	if err != nil {
-		return itemValue, ttl, err
+		return itemValue, ttl, false, err
 	}
 
-	return itemValue, ttl, nil
+	return itemValue, ttl, true, nil
 }
 
 // The `delete` function is used to delete an item from the cache based on a given cache key. It takes

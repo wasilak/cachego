@@ -13,7 +13,7 @@ func BenchmarkProviders(b *testing.B) {
 		}
 
 		b.Run(f.name+"/Set", func(b *testing.B) {
-			p, _ := f.new(b)
+			p, _ := f.new(b, contractTTL)
 			for b.Loop() {
 				if err := p.Set("key", value); err != nil {
 					b.Fatal(err)
@@ -21,7 +21,7 @@ func BenchmarkProviders(b *testing.B) {
 			}
 		})
 		b.Run(f.name+"/Get", func(b *testing.B) {
-			p, _ := f.new(b)
+			p, _ := f.new(b, contractTTL)
 			if err := p.Set("key", value); err != nil {
 				b.Fatal(err)
 			}

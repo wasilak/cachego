@@ -36,6 +36,10 @@ type RedisCache struct {
 	Address string
 	DB      int
 	Config  config.Config
+
+	// opCtx carries the values of Config.CTX but not its cancellation: Config.CTX belongs to the
+	// caller of New or CacheInit and may end long before the cache is closed.
+	opCtx context.Context
 }
 
 func (c *RedisCache) GetConfig() config.Config {
@@ -67,6 +71,7 @@ func (c *RedisCache) Init() error {
 	}
 
 	c.Cache = client
+	c.opCtx = context.WithoutCancel(c.Config.CTX)
 
 	return nil
 }
@@ -90,11 +95,11 @@ func (c *RedisCache) Get(cacheKey string) ([]byte, bool, error) {
 	_, span := c.Config.Tracer.Start(c.Config.CTX, "Get")
 	defer span.End()
 
-	item, err := c.Cache.Get(c.Config.CTX, cacheKey).Bytes()
+	item, err := c.Cache.Get(c.opCtx, cacheKey).Bytes()
 
 	switch {
 	case err == redis.Nil:
-		slog.DebugContext(c.Config.CTX, "key does not exist", "key", cacheKey)
+		slog.DebugContext(c.opCtx, "key does not exist", "key", cacheKey)
 		return item, false, nil
 	case err != nil:
 		return item, false, err
@@ -109,7 +114,7 @@ func (c *RedisCache) Set(cacheKey string, item []byte) error {
 	_, span := c.Config.Tracer.Start(c.Config.CTX, "Set")
 	defer span.End()
 
-	return c.Cache.Set(c.Config.CTX, cacheKey, item, c.Config.TTL).Err()
+	return c.Cache.Set(c.opCtx, cacheKey, item, c.Config.TTL).Err()
 }
 
 // The `GetItemTTL` function is a method of the `RedisCache` struct. It is used to retrieve the
@@ -118,15 +123,21 @@ func (c *RedisCache) GetItemTTL(cacheKey string) (time.Duration, bool, error) {
 	_, span := c.Config.Tracer.Start(c.Config.CTX, "GetItemTTL")
 	defer span.End()
 
-	item, err := c.Cache.TTL(c.Config.CTX, cacheKey).Result()
+	item, err := c.Cache.PTTL(c.opCtx, cacheKey).Result()
 	if err != nil {
-		slog.ErrorContext(c.Config.CTX, "Error", slog.Any("message", err))
+		slog.ErrorContext(c.opCtx, "Error", slog.Any("message", err))
 		return item, false, err
 	}
 
-	// Redis TTL returns -2 for a missing key and -1 for a key without expiry.
+	// PTTL (milliseconds) and not TTL: TTL rounds to whole seconds, so a TTL below 1s reads as 0.
+	// Redis returns -2 for a missing key and -1 for a key without expiry.
 	if item == -2*time.Nanosecond {
 		return 0, false, nil
+	}
+
+	// An item without expiry (TTL 0 in the config) reports 0, like the other providers.
+	if item == -1*time.Nanosecond {
+		return 0, true, nil
 	}
 
 	return item, true, nil
@@ -139,5 +150,5 @@ func (c *RedisCache) ExtendTTL(cacheKey string, item []byte) error {
 	defer span.End()
 
 	// Same as the memory and badger providers: store the item again with a fresh TTL.
-	return c.Cache.Set(c.Config.CTX, cacheKey, item, c.Config.TTL).Err()
+	return c.Cache.Set(c.opCtx, cacheKey, item, c.Config.TTL).Err()
 }

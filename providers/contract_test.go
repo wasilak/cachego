@@ -15,8 +15,6 @@ import (
 )
 
 // contractTTL is the TTL every contract provider is built with.
-// Badger compares whole seconds and can treat an item as expired up to 1s
-// early, so checks that need a live key keep a margin of more than 1s.
 const contractTTL = 4 * time.Second
 
 // provider is the part of cachego.CacheInterface the contract needs.
@@ -33,16 +31,25 @@ type provider interface {
 // by d: a real sleep, or a fake clock when the backend has one.
 type factory func(t testing.TB) (p provider, advance func(d time.Duration))
 
-func testConfig(t testing.TB) config.Config {
+// ttlFactory is a factory with a chosen TTL.
+type ttlFactory func(t testing.TB, ttl time.Duration) (p provider, advance func(d time.Duration))
+
+func testConfig(t testing.TB) config.Config { return testConfigTTL(t, contractTTL) }
+
+func testConfigTTL(t testing.TB, ttl time.Duration) config.Config {
 	return config.Config{
 		CTX:    t.Context(),
 		Tracer: otel.Tracer("test"),
-		TTL:    contractTTL,
+		TTL:    ttl,
 	}
 }
 
 func memoryFactory(t testing.TB) (provider, func(time.Duration)) {
-	c := &providers.GoCache{Config: testConfig(t)}
+	return memoryFactoryTTL(t, contractTTL)
+}
+
+func memoryFactoryTTL(t testing.TB, ttl time.Duration) (provider, func(time.Duration)) {
+	c := &providers.GoCache{Config: testConfigTTL(t, ttl)}
 	if err := c.Init(); err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +57,11 @@ func memoryFactory(t testing.TB) (provider, func(time.Duration)) {
 }
 
 func badgerFactory(t testing.TB) (provider, func(time.Duration)) {
-	c := &providers.BadgerCache{Path: t.TempDir(), Config: testConfig(t)}
+	return badgerFactoryTTL(t, contractTTL)
+}
+
+func badgerFactoryTTL(t testing.TB, ttl time.Duration) (provider, func(time.Duration)) {
+	c := &providers.BadgerCache{Path: t.TempDir(), Config: testConfigTTL(t, ttl)}
 	if err := c.Init(); err != nil {
 		t.Fatal(err)
 	}
@@ -59,8 +70,12 @@ func badgerFactory(t testing.TB) (provider, func(time.Duration)) {
 }
 
 func miniredisFactory(t testing.TB) (provider, func(time.Duration)) {
+	return miniredisFactoryTTL(t, contractTTL)
+}
+
+func miniredisFactoryTTL(t testing.TB, ttl time.Duration) (provider, func(time.Duration)) {
 	mr := miniredis.RunT(t)
-	c := &providers.RedisCache{Address: mr.Addr(), Config: testConfig(t)}
+	c := &providers.RedisCache{Address: mr.Addr(), Config: testConfigTTL(t, ttl)}
 	if err := c.Init(); err != nil {
 		t.Fatal(err)
 	}
@@ -70,13 +85,13 @@ func miniredisFactory(t testing.TB) (provider, func(time.Duration)) {
 
 // serverFactory runs the contract against a real Redis or Valkey server.
 // The test is skipped when the environment variable is not set.
-func serverFactory(envName string) factory {
-	return func(t testing.TB) (provider, func(time.Duration)) {
+func serverFactory(envName string) ttlFactory {
+	return func(t testing.TB, ttl time.Duration) (provider, func(time.Duration)) {
 		addr := os.Getenv(envName)
 		if addr == "" {
 			t.Skipf("%s is not set", envName)
 		}
-		c := &providers.RedisCache{Address: addr, Config: testConfig(t)}
+		c := &providers.RedisCache{Address: addr, Config: testConfigTTL(t, ttl)}
 		if err := c.Init(); err != nil {
 			t.Fatal(err)
 		}
@@ -90,11 +105,11 @@ func serverFactory(envName string) factory {
 
 var factories = []struct {
 	name string
-	new  factory
+	new  ttlFactory
 }{
-	{"memory", memoryFactory},
-	{"badger", badgerFactory},
-	{"miniredis", miniredisFactory},
+	{"memory", memoryFactoryTTL},
+	{"badger", badgerFactoryTTL},
+	{"miniredis", miniredisFactoryTTL},
 	{"redis", serverFactory("CACHEGO_TEST_REDIS_ADDR")},
 	{"valkey", serverFactory("CACHEGO_TEST_VALKEY_ADDR")},
 }
@@ -104,7 +119,59 @@ func TestProviderContract(t *testing.T) {
 	for _, f := range factories {
 		t.Run(f.name, func(t *testing.T) {
 			t.Parallel()
-			runContract(t, f.new)
+			runContract(t, func(t testing.TB) (provider, func(time.Duration)) { return f.new(t, contractTTL) })
+		})
+	}
+}
+
+// TestSubSecondTTL checks that a TTL below one second is honoured to the millisecond:
+// an item must stay readable until its TTL has passed, and not expire up to 1s early.
+func TestSubSecondTTL(t *testing.T) {
+	for _, f := range factories {
+		t.Run(f.name, func(t *testing.T) {
+			t.Parallel()
+			p, advance := f.new(t, time.Second)
+			key := uniqueKey(t, "sub")
+			if err := p.Set(key, []byte("v")); err != nil {
+				t.Fatal(err)
+			}
+			var elapsed time.Duration
+			for _, at := range []time.Duration{100, 400, 600, 700, 900} {
+				at *= time.Millisecond
+				advance(at - elapsed)
+				elapsed = at
+				if _, found, err := p.Get(key); err != nil || !found {
+					t.Fatalf("Get after %v = (found=%v, err=%v), want found", at, found, err)
+				}
+				if ttl, found, err := p.GetItemTTL(key); err != nil || !found || ttl <= 0 {
+					t.Fatalf("GetItemTTL after %v = (%v, %v, %v), want a positive TTL", at, ttl, found, err)
+				}
+			}
+			advance(300 * time.Millisecond)
+			if _, found, err := p.Get(key); err != nil || found {
+				t.Fatalf("Get after 1.2s = (found=%v, err=%v), want miss", found, err)
+			}
+		})
+	}
+}
+
+// TestZeroTTL checks that a TTL of 0 means "no expiry" on every provider.
+func TestZeroTTL(t *testing.T) {
+	for _, f := range factories {
+		t.Run(f.name, func(t *testing.T) {
+			t.Parallel()
+			p, advance := f.new(t, 0)
+			key := uniqueKey(t, "zero")
+			if err := p.Set(key, []byte("v")); err != nil {
+				t.Fatal(err)
+			}
+			advance(1500 * time.Millisecond)
+			if _, found, err := p.Get(key); err != nil || !found {
+				t.Fatalf("Get = (found=%v, err=%v), want found: TTL 0 means no expiry", found, err)
+			}
+			if ttl, found, err := p.GetItemTTL(key); err != nil || !found || ttl != 0 {
+				t.Fatalf("GetItemTTL = (%v, %v, %v), want (0, true, nil) for an item without expiry", ttl, found, err)
+			}
 		})
 	}
 }
@@ -241,8 +308,8 @@ func runContract(t *testing.T, newProvider factory) {
 	t.Run("GetItemTTLMissingKey", func(t *testing.T) {
 		p, _ := newProvider(t)
 		ttl, found, err := p.GetItemTTL(uniqueKey(t, "nottl"))
-		if err != nil || found {
-			t.Fatalf("GetItemTTL on missing key = (%v, %v, %v), want found=false, nil error", ttl, found, err)
+		if err != nil || found || ttl != 0 {
+			t.Fatalf("GetItemTTL on missing key = (%v, %v, %v), want (0, false, nil)", ttl, found, err)
 		}
 	})
 

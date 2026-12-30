@@ -79,10 +79,12 @@ func (c *GoCache) GetItemTTL(cacheKey string) (time.Duration, bool, error) {
 
 	_, expiration, found := c.Cache.GetWithExpiration(cacheKey)
 
-	now := time.Now()
-	difference := expiration.Sub(now)
+	// A missing item, or one without expiry, has a zero expiration time: report 0, like Redis and Badger.
+	if !found || expiration.IsZero() {
+		return 0, found, nil
+	}
 
-	return difference, found, nil
+	return time.Until(expiration), true, nil
 }
 
 // The `ExtendTTL` function is used to extend the time-to-live (TTL) duration of a specific item in the
