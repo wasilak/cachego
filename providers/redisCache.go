@@ -1,6 +1,9 @@
 package providers
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	"log/slog"
@@ -47,10 +50,36 @@ func (c *RedisCache) Init() error {
 	_, span := c.Config.Tracer.Start(c.Config.CTX, "Init")
 	defer span.End()
 
-	c.Cache = redis.NewClient(&redis.Options{
+	client := redis.NewClient(&redis.Options{
 		Addr: c.Address,
 		DB:   c.DB,
 	})
+
+	// The client connects lazily, so check now that the server answers. Otherwise a wrong
+	// address only shows up at the first Get.
+	// shortcut: the 5s limit is fixed, make it a config field if someone needs another value.
+	ctx, cancel := context.WithTimeout(c.Config.CTX, 5*time.Second)
+	defer cancel()
+
+	if err := client.Ping(ctx).Err(); err != nil {
+		_ = client.Close()
+		return fmt.Errorf("cannot reach %s: %w", c.Address, err)
+	}
+
+	c.Cache = client
+
+	return nil
+}
+
+// Close closes the Redis client. It is safe to call more than once.
+func (c *RedisCache) Close() error {
+	if c.Cache == nil {
+		return nil
+	}
+
+	if err := c.Cache.Close(); err != nil && !errors.Is(err, redis.ErrClosed) {
+		return err
+	}
 
 	return nil
 }

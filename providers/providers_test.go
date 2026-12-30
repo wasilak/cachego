@@ -216,3 +216,40 @@ func TestBadgerGetValueSurvivesLaterWrites(t *testing.T) {
 func writeFile(path string) error {
 	return os.WriteFile(path, []byte("x"), 0o600)
 }
+
+// Close releases the directory lock, so the database can be opened again right away.
+func TestBadgerCloseReleasesLock(t *testing.T) {
+	dir := t.TempDir()
+	first := &providers.BadgerCache{Path: dir, Config: testConfig(t)}
+	if err := first.Init(); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	second := &providers.BadgerCache{Path: dir, Config: testConfig(t)}
+	if err := second.Init(); err != nil {
+		t.Fatalf("Init after Close: %v", err)
+	}
+	t.Cleanup(func() { _ = second.Close() })
+}
+
+func TestRedisCloseClosesClient(t *testing.T) {
+	p, _ := miniredisFactory(t)
+	if err := p.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := p.Get("k"); err == nil {
+		t.Error("Get after Close should fail")
+	}
+}
+
+// Init checks that the server answers, so a wrong address is reported at start, not at the first Get.
+func TestRedisInitFailsWhenServerIsUnreachable(t *testing.T) {
+	c := &providers.RedisCache{Address: "127.0.0.1:1", Config: testConfig(t)}
+	if err := c.Init(); err == nil {
+		_ = c.Close()
+		t.Fatal("Init should fail when the server is unreachable")
+	}
+}

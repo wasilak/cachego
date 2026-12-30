@@ -29,6 +29,22 @@ _ = c.Set("key", []byte("value"))
 value, found, err := c.Get("key")
 ```
 
+## Errors and closing
+
+`CacheInit` returns an error when:
+
+- `Type` is not one of the types above (it does not stop the process),
+- `Expiration` is not a valid duration,
+- the backend cannot start: Badger cannot open `Path`, or a Redis or Valkey server does not answer a ping within 5 seconds.
+
+A failed call changes nothing: `CacheInstance` and `config.DefaultConfig` keep their old values.
+
+Call `Close` when you are done. It releases the Badger directory lock or the Redis connections, and it is safe to call twice. For `memory` it does nothing.
+
+```go
+defer c.Close()
+```
+
 ## Tests
 
 ```sh

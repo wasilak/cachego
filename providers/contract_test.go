@@ -26,6 +26,7 @@ type provider interface {
 	GetItemTTL(cacheKey string) (time.Duration, bool, error)
 	ExtendTTL(cacheKey string, item []byte) error
 	GetConfig() config.Config
+	Close() error
 }
 
 // factory builds an initialised provider. advance moves time forward
@@ -185,6 +186,16 @@ func runContract(t *testing.T, newProvider factory) {
 		got, found, err := p.Get(key)
 		if err != nil || !found || !bytes.Equal(got, want) {
 			t.Fatalf("round trip failed: found=%v err=%v equal=%v", found, err, bytes.Equal(got, want))
+		}
+	})
+
+	t.Run("Close", func(t *testing.T) {
+		p, _ := newProvider(t)
+		if err := p.Close(); err != nil {
+			t.Fatalf("Close() error = %v", err)
+		}
+		if err := p.Close(); err != nil {
+			t.Fatalf("second Close() error = %v, want nil (Close is idempotent)", err)
 		}
 	})
 

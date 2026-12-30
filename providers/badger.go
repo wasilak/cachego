@@ -229,3 +229,12 @@ func (c *BadgerCache) delete(cacheKey string) error {
 
 	return nil
 }
+
+// Close closes the database and releases its directory lock. It is safe to call more than once.
+func (c *BadgerCache) Close() error {
+	if c.Cache == nil {
+		return nil
+	}
+
+	return c.Cache.Close()
+}

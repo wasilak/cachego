@@ -94,3 +94,8 @@ func (c *GoCache) ExtendTTL(cacheKey string, item []byte) error {
 
 	return c.Set(cacheKey, item)
 }
+
+// Close does nothing: the in-memory cache holds no external resources.
+func (c *GoCache) Close() error {
+	return nil
+}

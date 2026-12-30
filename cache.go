@@ -2,7 +2,7 @@ package cachego
 
 import (
 	"context"
-	"log"
+	"fmt"
 	"sync"
 	"time"
 
@@ -35,6 +35,9 @@ type CacheInterface interface {
 	Set(cacheKey string, item []byte) error
 	GetItemTTL(cacheKey string) (time.Duration, bool, error)
 	ExtendTTL(cacheKey string, item []byte) error
+	// Close releases what Init acquired: the Badger directory lock or the Redis connections.
+	// It is safe to call more than once.
+	Close() error
 }
 
 // The line `var CacheInstance CacheInterface` is declaring a variable named `CacheInstance` of type
@@ -68,6 +71,12 @@ func CacheInit(ctx context.Context, cacheConfig config.Config) (CacheInterface, 
 		return nil, err
 	}
 
+	switch merged.Type {
+	case "memory", "file", "badger", "redis", "valkey":
+	default:
+		return nil, fmt.Errorf("unknown cache type %q: use memory, file, badger, redis or valkey", merged.Type)
+	}
+
 	merged.CTX = ctx
 	merged.TTL = ttl
 	config.DefaultConfig = merged
@@ -98,11 +107,6 @@ func CacheInit(ctx context.Context, cacheConfig config.Config) (CacheInterface, 
 				DB:      config.DefaultConfig.RedisDB,
 				Config:  config.DefaultConfig,
 			}
-		}
-
-	default:
-		{
-			log.Fatal("No cache type selected or cache type is invalid")
 		}
 
 	}

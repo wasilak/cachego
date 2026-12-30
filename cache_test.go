@@ -2,7 +2,6 @@ package cachego_test
 
 import (
 	"os"
-	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -273,20 +272,37 @@ func TestCacheInitBadgerFailureReturnsError(t *testing.T) {
 	}
 }
 
-// log.Fatal ends the process, so the call runs in a child test binary.
-func TestCacheInitUnknownTypeExits(t *testing.T) {
-	if os.Getenv("CACHEGO_TEST_FATAL") == "1" {
-		cachego.CacheInit(t.Context(), config.Config{Type: "memcached"})
-		return
+// An unknown type is an error for the caller, not the end of the process, and it changes nothing.
+func TestCacheInitUnknownTypeReturnsError(t *testing.T) {
+	resetGlobals(t)
+	cachego.CacheInstance = nil
+	before := config.DefaultConfig
+
+	c, err := cachego.CacheInit(t.Context(), config.Config{Type: "memcached"})
+	if err == nil || c != nil {
+		t.Fatalf("CacheInit = (%v, %v), want an error", c, err)
 	}
-	cmd := exec.Command(os.Args[0], "-test.run=^TestCacheInitUnknownTypeExits$")
-	cmd.Env = append(os.Environ(), "CACHEGO_TEST_FATAL=1")
-	out, err := cmd.CombinedOutput()
-	exitErr, ok := err.(*exec.ExitError)
-	if !ok || exitErr.ExitCode() != 1 {
-		t.Fatalf("child err = %v, want exit code 1\n%s", err, out)
+	if !strings.Contains(err.Error(), "memcached") {
+		t.Errorf("error does not name the type: %v", err)
 	}
-	if !strings.Contains(string(out), "cache type is invalid") {
-		t.Fatalf("unexpected output: %s", out)
+	if cachego.CacheInstance != nil {
+		t.Errorf("CacheInstance = %T, want nil", cachego.CacheInstance)
+	}
+	if config.DefaultConfig.Type != before.Type {
+		t.Errorf("failed call changed DefaultConfig.Type to %q", config.DefaultConfig.Type)
+	}
+}
+
+// A redis/valkey server that does not answer is reported by CacheInit.
+func TestCacheInitRedisUnreachableReturnsError(t *testing.T) {
+	resetGlobals(t)
+	cachego.CacheInstance = nil
+
+	c, err := cachego.CacheInit(t.Context(), config.Config{Type: "valkey", RedisHost: "127.0.0.1:1"})
+	if err == nil || c != nil {
+		t.Fatalf("CacheInit = (%v, %v), want an error", c, err)
+	}
+	if cachego.CacheInstance != nil {
+		t.Errorf("CacheInstance = %T, want nil", cachego.CacheInstance)
 	}
 }
