@@ -49,38 +49,89 @@ var CacheInstance CacheInterface
 // initMu serialises CacheInit.
 var initMu sync.Mutex
 
+// resolve merges cfg into a copy of base and checks the result. It changes no package state.
+func resolve(ctx context.Context, base, cfg config.Config) (config.Config, error) {
+	merged := base
+	if err := mergo.Merge(&merged, cfg, mergo.WithOverride); err != nil {
+		return config.Config{}, err
+	}
+
+	ttl, err := time.ParseDuration(merged.Expiration)
+	if err != nil {
+		return config.Config{}, err
+	}
+
+	switch merged.Type {
+	case "memory", "file", "badger", "redis", "valkey":
+	default:
+		return config.Config{}, fmt.Errorf("unknown cache type %q: use memory, file, badger, redis or valkey", merged.Type)
+	}
+
+	merged.CTX = ctx
+	merged.TTL = ttl
+
+	return merged, nil
+}
+
+// start creates the provider for a resolved config and initialises it. It changes no package state.
+func start(cfg config.Config) (CacheInterface, error) {
+	var instance CacheInterface
+
+	switch cfg.Type {
+	case "memory":
+		cfg.Tracer = otel.Tracer("GoCache")
+		instance = &providers.GoCache{Config: cfg}
+
+	case "file", "badger":
+		cfg.Tracer = otel.Tracer("FileCache")
+		instance = &providers.BadgerCache{Path: cfg.Path, Config: cfg}
+
+	case "redis", "valkey":
+		cfg.Tracer = otel.Tracer("RedisCache") // Valkey is wire compatible, so it shares this provider
+		instance = &providers.RedisCache{Address: cfg.RedisHost, DB: cfg.RedisDB, Config: cfg}
+	}
+
+	if err := instance.Init(); err != nil {
+		return nil, err
+	}
+
+	return instance, nil
+}
+
+// New creates a cache from cfg and keeps no state: it starts from config.Defaults(), not from
+// config.DefaultConfig, and it does not touch CacheInstance or close any other instance. Every
+// call gives an independent cache, so use it when you need more than one, or when the cache
+// should not be a package variable. The caller owns the result and should call Close.
+func New(ctx context.Context, cfg config.Config) (CacheInterface, error) {
+	_, span := otel.Tracer("Cache").Start(ctx, "New")
+	defer span.End()
+
+	resolved, err := resolve(ctx, config.Defaults(), cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	return start(resolved)
+}
+
 // The function `CacheInit` initializes and returns a cache instance based on the provided
 // configuration. It closes the instance from the previous call first, so keep using the returned
 // instance and not an older one. If the new instance fails to start, CacheInstance is nil.
+// It keeps package level state (CacheInstance and config.DefaultConfig); see New for a version without.
 func CacheInit(ctx context.Context, cacheConfig config.Config) (CacheInterface, error) {
-	tracer := otel.Tracer("Cache")
-	_, span := tracer.Start(ctx, "CacheInit")
+	_, span := otel.Tracer("Cache").Start(ctx, "CacheInit")
 	defer span.End()
 
 	// CacheInit changes package level state, so calls must not overlap.
 	initMu.Lock()
 	defer initMu.Unlock()
 
-	// Merge into a copy and validate it first: a failed call must not leave
-	// a bad value in config.DefaultConfig for the next call.
-	merged := config.DefaultConfig
-	if err := mergo.Merge(&merged, cacheConfig, mergo.WithOverride); err != nil {
-		return nil, err
-	}
-
-	ttl, err := time.ParseDuration(merged.Expiration)
+	// Resolve into a copy first: a failed call must not leave a bad value in config.DefaultConfig.
+	merged, err := resolve(ctx, config.DefaultConfig, cacheConfig)
 	if err != nil {
 		return nil, err
 	}
 
-	switch merged.Type {
-	case "memory", "file", "badger", "redis", "valkey":
-	default:
-		return nil, fmt.Errorf("unknown cache type %q: use memory, file, badger, redis or valkey", merged.Type)
-	}
-
-	merged.CTX = ctx
-	merged.TTL = ttl
 	config.DefaultConfig = merged
 
 	// Close the previous instance before the new one starts: Badger holds a directory lock,
@@ -93,40 +144,12 @@ func CacheInit(ctx context.Context, cacheConfig config.Config) (CacheInterface, 
 		CacheInstance = nil
 	}
 
-	switch config.DefaultConfig.Type {
-	case "memory":
-		{
-			config.DefaultConfig.Tracer = otel.Tracer("GoCache")
-			CacheInstance = &providers.GoCache{
-				Config: config.DefaultConfig,
-			}
-		}
-
-	case "file", "badger":
-		{
-			config.DefaultConfig.Tracer = otel.Tracer("FileCache")
-			CacheInstance = &providers.BadgerCache{
-				Path:   config.DefaultConfig.Path,
-				Config: config.DefaultConfig,
-			}
-		}
-
-	case "redis", "valkey":
-		{
-			config.DefaultConfig.Tracer = otel.Tracer("RedisCache") // Valkey is wire compatible, so it shares this provider
-			CacheInstance = &providers.RedisCache{
-				Address: config.DefaultConfig.RedisHost,
-				DB:      config.DefaultConfig.RedisDB,
-				Config:  config.DefaultConfig,
-			}
-		}
-
-	}
-
-	if err := CacheInstance.Init(); err != nil {
-		CacheInstance = nil
+	instance, err := start(merged)
+	if err != nil {
 		return nil, err
 	}
+
+	CacheInstance = instance
 
 	return CacheInstance, nil
 }

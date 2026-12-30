@@ -32,14 +32,19 @@ type Config struct {
 	CTX        context.Context
 }
 
-// The `var defaultConfig = Config{...}` statement is initializing a variable named
-// `defaultConfig` with a value of type `Config`. It is setting the properties of the
-// `Config` struct with default values.
-var DefaultConfig = Config{
-	CTX:        context.Background(),
-	Type:       "memory",
-	Expiration: "10m",
-	RedisHost:  "127.0.0.1:6379",
-	RedisDB:    0,
-	Path:       "/tmp/cachego",
+// Defaults returns the built-in default configuration as a new value each time.
+// Unlike DefaultConfig it is never changed by CacheInit.
+func Defaults() Config {
+	return Config{
+		CTX:        context.Background(),
+		Type:       "memory",
+		Expiration: "10m",
+		RedisHost:  "127.0.0.1:6379",
+		RedisDB:    0,
+		Path:       "/tmp/cachego",
+	}
 }
+
+// DefaultConfig is the configuration that CacheInit starts from. CacheInit stores the values
+// of each successful call in it, so later calls inherit them. Use Defaults, or New, to avoid that.
+var DefaultConfig = Defaults()

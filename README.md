@@ -29,6 +29,28 @@ _ = c.Set("key", []byte("value"))
 value, found, err := c.Get("key")
 ```
 
+## Several caches: `New`
+
+`CacheInit` keeps its result in the package variable `cachego.CacheInstance`, and it remembers the settings of each call in `config.DefaultConfig`. It also closes the instance from the previous call. That suits an application with one cache.
+
+`New` keeps no state. Every call gives an independent cache, built from the built-in defaults (`config.Defaults()`), and it does not close anything else. You own the result and close it yourself.
+
+```go
+sessions, err := cachego.New(ctx, config.Config{Type: "valkey", RedisHost: "valkey:6379", Expiration: "30m"})
+if err != nil {
+	log.Fatal(err)
+}
+defer sessions.Close()
+
+local, err := cachego.New(ctx, config.Config{Type: "memory", Expiration: "1m"})
+if err != nil {
+	log.Fatal(err)
+}
+defer local.Close()
+```
+
+`New` returns the same errors as `CacheInit`, see below.
+
 ## Errors and closing
 
 `CacheInit` returns an error when:
