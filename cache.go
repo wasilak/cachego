@@ -49,6 +49,26 @@ var CacheInstance CacheInterface
 // initMu serialises CacheInit.
 var initMu sync.Mutex
 
+// instanceMu guards writes to CacheInstance and reads through GetCacheInstance.
+var instanceMu sync.RWMutex
+
+// GetCacheInstance returns CacheInstance and is safe to call while CacheInit runs in another
+// goroutine. Reading the CacheInstance variable directly is not synchronised with CacheInit.
+func GetCacheInstance() CacheInterface {
+	instanceMu.RLock()
+	defer instanceMu.RUnlock()
+
+	return CacheInstance
+}
+
+// setCacheInstance replaces CacheInstance under the write lock.
+func setCacheInstance(instance CacheInterface) {
+	instanceMu.Lock()
+	defer instanceMu.Unlock()
+
+	CacheInstance = instance
+}
+
 // resolve merges cfg into a copy of base and checks the result. It changes no package state.
 func resolve(ctx context.Context, base, cfg config.Config) (config.Config, error) {
 	merged := base
@@ -59,6 +79,11 @@ func resolve(ctx context.Context, base, cfg config.Config) (config.Config, error
 	ttl, err := time.ParseDuration(merged.Expiration)
 	if err != nil {
 		return config.Config{}, err
+	}
+
+	// "0s" is allowed and means no expiry; a negative value has no meaning.
+	if ttl < 0 {
+		return config.Config{}, fmt.Errorf("expiration %q is negative: use a positive duration, or 0s for no expiry", merged.Expiration)
 	}
 
 	switch merged.Type {
@@ -116,7 +141,10 @@ func New(ctx context.Context, cfg config.Config) (CacheInterface, error) {
 
 // The function `CacheInit` initializes and returns a cache instance based on the provided
 // configuration. It closes the instance from the previous call first, so keep using the returned
-// instance and not an older one. If the new instance fails to start, CacheInstance is nil.
+// instance and not an older one. If the new instance fails to start, CacheInstance is nil, the
+// old instance stays closed and config.DefaultConfig keeps its previous value.
+// ctx is used while the cache starts and for tracing. For Redis and Valkey, cancelling it later
+// does not stop Get and Set.
 // It keeps package level state (CacheInstance and config.DefaultConfig); see New for a version without.
 func CacheInit(ctx context.Context, cacheConfig config.Config) (CacheInterface, error) {
 	_, span := otel.Tracer("Cache").Start(ctx, "CacheInit")
@@ -132,16 +160,14 @@ func CacheInit(ctx context.Context, cacheConfig config.Config) (CacheInterface, 
 		return nil, err
 	}
 
-	config.DefaultConfig = merged
-
 	// Close the previous instance before the new one starts: Badger holds a directory lock,
 	// so a second instance on the same path could not open. The old instance is unusable from here on.
-	if CacheInstance != nil {
-		if err := CacheInstance.Close(); err != nil {
+	if prev := GetCacheInstance(); prev != nil {
+		if err := prev.Close(); err != nil {
 			slog.WarnContext(ctx, "failed to close the previous cache instance", slog.Any("error", err))
 		}
 
-		CacheInstance = nil
+		setCacheInstance(nil)
 	}
 
 	instance, err := start(merged)
@@ -149,7 +175,9 @@ func CacheInit(ctx context.Context, cacheConfig config.Config) (CacheInterface, 
 		return nil, err
 	}
 
-	CacheInstance = instance
+	// Only a successful start updates the defaults: a failed call must leave them as they were.
+	config.DefaultConfig = merged
+	setCacheInstance(instance)
 
-	return CacheInstance, nil
+	return instance, nil
 }

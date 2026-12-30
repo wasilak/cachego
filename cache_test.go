@@ -1,6 +1,7 @@
 package cachego_test
 
 import (
+	"context"
 	"os"
 	"strings"
 	"sync"
@@ -392,5 +393,143 @@ func TestCacheInitValidationFailureKeepsPreviousInstance(t *testing.T) {
 	}
 	if err := first.Set("k", []byte("v")); err != nil {
 		t.Errorf("the previous instance was closed by a failed call: %v", err)
+	}
+}
+
+// A start that fails after the config was resolved must not leave its values in DefaultConfig.
+func TestCacheInitFailedStartKeepsDefaultConfig(t *testing.T) {
+	resetGlobals(t)
+	before := config.DefaultConfig
+
+	file := t.TempDir() + "/not-a-dir"
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Valid config, but Badger cannot open a path below a regular file.
+	if _, err := cachego.CacheInit(t.Context(), config.Config{Type: "badger", Path: file + "/db", Expiration: "7m"}); err == nil {
+		t.Fatal("expected the start to fail")
+	}
+	if config.DefaultConfig.Path != before.Path || config.DefaultConfig.Expiration != before.Expiration || config.DefaultConfig.Type != before.Type {
+		t.Fatalf("failed start changed DefaultConfig: %+v", config.DefaultConfig)
+	}
+
+	if _, err := cachego.CacheInit(t.Context(), config.Config{Type: "redis", RedisHost: "127.0.0.1:1", Expiration: "8m"}); err == nil {
+		t.Fatal("expected the redis start to fail")
+	}
+	if config.DefaultConfig.Expiration != before.Expiration || config.DefaultConfig.Type != before.Type {
+		t.Fatalf("failed redis start changed DefaultConfig: %+v", config.DefaultConfig)
+	}
+}
+
+// The construction context is for Init only: cancelling it later must not break Get and Set.
+func TestRedisSurvivesCancelledConstructionContext(t *testing.T) {
+	mr := miniredis.RunT(t)
+
+	for _, name := range []string{"New", "CacheInit"} {
+		t.Run(name, func(t *testing.T) {
+			resetGlobals(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			cfg := config.Config{Type: "redis", RedisHost: mr.Addr()}
+
+			var c cachego.CacheInterface
+			var err error
+			if name == "New" {
+				c, err = cachego.New(ctx, cfg)
+			} else {
+				c, err = cachego.CacheInit(ctx, cfg)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = c.Close() })
+			cancel()
+
+			if err := c.Set("k", []byte("v")); err != nil {
+				t.Fatalf("Set after cancel: %v", err)
+			}
+			if val, found, err := c.Get("k"); err != nil || !found || string(val) != "v" {
+				t.Fatalf("Get after cancel = (%q, %v, %v)", val, found, err)
+			}
+			if _, found, err := c.GetItemTTL("k"); err != nil || !found {
+				t.Fatalf("GetItemTTL after cancel = (%v, %v)", found, err)
+			}
+			if err := c.ExtendTTL("k", []byte("v")); err != nil {
+				t.Fatalf("ExtendTTL after cancel: %v", err)
+			}
+		})
+	}
+}
+
+// Init itself must still honour the context.
+func TestRedisInitHonoursCancelledContext(t *testing.T) {
+	mr := miniredis.RunT(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if c, err := cachego.New(ctx, config.Config{Type: "redis", RedisHost: mr.Addr()}); err == nil {
+		_ = c.Close()
+		t.Fatal("expected New with a cancelled context to fail")
+	}
+}
+
+// Run with -race: readers of the instance must be safe against CacheInit.
+func TestCacheInstanceAccessorRace(t *testing.T) {
+	resetGlobals(t)
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for range 20 {
+				_ = cachego.GetCacheInstance()
+			}
+		})
+		wg.Go(func() {
+			if _, err := cachego.CacheInit(t.Context(), config.Config{Type: "memory"}); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func TestExpirationValidation(t *testing.T) {
+	for _, exp := range []string{"-1s", "-5m"} {
+		resetGlobals(t)
+		before := config.DefaultConfig
+		if c, err := cachego.CacheInit(t.Context(), config.Config{Type: "memory", Expiration: exp}); err == nil || c != nil {
+			t.Fatalf("CacheInit(%q) = (%v, %v), want an error", exp, c, err)
+		} else if !strings.Contains(err.Error(), "negative") {
+			t.Fatalf("error %q does not say the value is negative", err)
+		}
+		if config.DefaultConfig.Expiration != before.Expiration {
+			t.Fatalf("rejected value %q reached DefaultConfig", exp)
+		}
+		if c, err := cachego.New(t.Context(), config.Config{Type: "memory", Expiration: exp}); err == nil || c != nil {
+			t.Fatalf("New(%q) = (%v, %v), want an error", exp, c, err)
+		}
+	}
+}
+
+// "0s" means no expiry on every provider type.
+func TestExpirationZeroMeansNoExpiry(t *testing.T) {
+	mr := miniredis.RunT(t)
+	for _, cfg := range []config.Config{
+		{Type: "memory", Expiration: "0s"},
+		{Type: "badger", Path: t.TempDir(), Expiration: "0s"},
+		{Type: "redis", RedisHost: mr.Addr(), Expiration: "0s"},
+	} {
+		t.Run(cfg.Type, func(t *testing.T) {
+			c, err := cachego.New(t.Context(), cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = c.Close() })
+			if err := c.Set("k", []byte("v")); err != nil {
+				t.Fatal(err)
+			}
+			mr.FastForward(time.Hour)
+			time.Sleep(1100 * time.Millisecond)
+			if _, found, err := c.Get("k"); err != nil || !found {
+				t.Fatalf("Get = (found=%v, err=%v), want found: 0s means no expiry", found, err)
+			}
+		})
 	}
 }

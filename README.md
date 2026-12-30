@@ -59,9 +59,17 @@ defer local.Close()
 - `Expiration` is not a valid duration,
 - the backend cannot start: Badger cannot open `Path`, or a Redis or Valkey server does not answer a ping within 5 seconds.
 
-A call that fails because of the arguments (unknown `Type`, bad `Expiration`) changes nothing: `CacheInstance` and `config.DefaultConfig` keep their old values.
+A call that fails because of the arguments (unknown `Type`, bad or negative `Expiration`) changes nothing: `CacheInstance` and `config.DefaultConfig` keep their old values.
 
-Each `CacheInit` call closes the instance from the previous call first, because Badger allows only one open database per directory. Keep using the instance you got from the latest call. If the backend of the new call cannot start, `CacheInstance` is `nil` and the old one stays closed.
+Each `CacheInit` call closes the instance from the previous call first, because Badger allows only one open database per directory. Keep using the instance you got from the latest call. If the backend of the new call cannot start, `CacheInstance` is `nil`, the old instance stays closed, and `config.DefaultConfig` keeps its previous value. Only a call that succeeds updates `config.DefaultConfig`.
+
+Several goroutines may call `CacheInit`, but read the current instance with `cachego.GetCacheInstance()`. Reading the `CacheInstance` variable directly is not synchronised with `CacheInit`.
+
+## Expiration and context
+
+`Expiration` is a Go duration such as `"1s"`, `"500ms"` or `"10m"`. It is honoured to the millisecond on every backend, so `"1s"` keeps an item readable for the full second. A negative value is an error. `"0s"` means no expiry. `GetItemTTL` then returns `0` with `found` set to `true`. For a missing key it returns `0` and `false` on every backend.
+
+The `ctx` you pass to `New` or `CacheInit` is used while the cache starts (the Redis or Valkey ping, Badger open) and for tracing. Cancelling it afterwards does not break `Get`, `Set`, `GetItemTTL` or `ExtendTTL`: Redis and Valkey calls keep the values of `ctx`, but not its cancellation.
 
 Call `Close` when you are done. It releases the Badger directory lock or the Redis connections, and it is safe to call twice. For `memory` it does nothing.
 
