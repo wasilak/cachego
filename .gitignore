@@ -224,3 +224,14 @@ test_headers.txt
 cookie-jar.txt
 **/.envrc
 coverage.out
+
+# Serena
+.serena/
+
+# AI/editor tooling
+.qwen/
+.spec-workflow/
+.zencoder/
+.vscode/
+.jit/
+.kiro/
