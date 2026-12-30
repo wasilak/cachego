@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -178,17 +179,33 @@ func TestCacheInitInvalidExpiration(t *testing.T) {
 	}
 }
 
-// A failed call keeps its bad value in config.DefaultConfig, so every later
-// call that does not set Expiration fails too. This test documents it.
-func TestCacheInitInvalidExpirationPoisonsDefaults(t *testing.T) {
+// A failed call must not change config.DefaultConfig, otherwise every later call fails too.
+func TestCacheInitInvalidExpirationDoesNotPoisonDefaults(t *testing.T) {
 	resetGlobals(t)
-	cachego.CacheInit(t.Context(), config.Config{Expiration: "soon"})
-	if _, err := cachego.CacheInit(t.Context(), config.Config{Type: "memory"}); err == nil {
-		t.Skip("DefaultConfig is no longer poisoned by a failed call; remove this test")
+	before := config.DefaultConfig
+	if _, err := cachego.CacheInit(t.Context(), config.Config{Expiration: "soon", Path: "/leak"}); err == nil {
+		t.Fatal("expected an error for an invalid Expiration")
 	}
-	if config.DefaultConfig.Expiration != "soon" {
-		t.Fatalf("Expiration = %q, expected the bad value to stay", config.DefaultConfig.Expiration)
+	if config.DefaultConfig.Expiration != before.Expiration || config.DefaultConfig.Path != before.Path {
+		t.Fatalf("failed call changed DefaultConfig: expiration=%q path=%q", config.DefaultConfig.Expiration, config.DefaultConfig.Path)
 	}
+	if _, err := cachego.CacheInit(t.Context(), config.Config{Type: "memory"}); err != nil {
+		t.Fatalf("a later call must not inherit the bad value: %v", err)
+	}
+}
+
+// Run with -race: CacheInit writes package level state.
+func TestCacheInitConcurrent(t *testing.T) {
+	resetGlobals(t)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if _, err := cachego.CacheInit(t.Context(), config.Config{Type: "memory", Expiration: "1m"}); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
 }
 
 func TestCacheInitMergeBehaviour(t *testing.T) {

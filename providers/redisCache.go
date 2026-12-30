@@ -65,14 +65,9 @@ func (c *RedisCache) Get(cacheKey string) ([]byte, bool, error) {
 
 	switch {
 	case err == redis.Nil:
-		slog.Info("key does not exist", "key", cacheKey)
+		slog.DebugContext(c.Config.CTX, "key does not exist", "key", cacheKey)
 		return item, false, nil
 	case err != nil:
-		return item, false, err
-	}
-
-	if err != nil || len(item) == 0 {
-		slog.ErrorContext(c.Config.CTX, "Error", slog.Any("message", err))
 		return item, false, err
 	}
 
@@ -114,5 +109,6 @@ func (c *RedisCache) ExtendTTL(cacheKey string, item []byte) error {
 	_, span := c.Config.Tracer.Start(c.Config.CTX, "ExtendTTL")
 	defer span.End()
 
-	return c.Cache.Expire(c.Config.CTX, cacheKey, c.Config.TTL).Err()
+	// Same as the memory and badger providers: store the item again with a fresh TTL.
+	return c.Cache.Set(c.Config.CTX, cacheKey, item, c.Config.TTL).Err()
 }

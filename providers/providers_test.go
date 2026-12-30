@@ -183,16 +183,6 @@ func TestRedisUsesConfiguredDB(t *testing.T) {
 	}
 }
 
-func TestRedisExtendTTLOnMissingKeyIsNoop(t *testing.T) {
-	p, _ := miniredisFactory(t)
-	if err := p.ExtendTTL("nope", []byte("v")); err != nil {
-		t.Fatal(err)
-	}
-	if _, found, _ := p.Get("nope"); found {
-		t.Fatal("ExtendTTL must not create a key in Redis")
-	}
-}
-
 func TestBadgerExtendTTLReturnsSetError(t *testing.T) {
 	p, _ := badgerFactory(t)
 	b := p.(*providers.BadgerCache)

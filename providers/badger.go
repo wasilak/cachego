@@ -3,6 +3,7 @@ package providers
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"time"
 
 	badger "github.com/dgraph-io/badger/v4"
@@ -69,7 +70,11 @@ func (c *BadgerCache) Get(cacheKey string) ([]byte, bool, error) {
 	now := time.Now()
 
 	if ttl.Unix() <= now.Unix() {
-		c.delete(cacheKey)
+		// The key is expired either way, so a failed cleanup must not turn the miss into an error.
+		if err := c.delete(cacheKey); err != nil {
+			slog.ErrorContext(c.Config.CTX, "failed to delete expired key", "key", cacheKey, slog.Any("error", err))
+		}
+
 		return item, false, nil
 	}
 

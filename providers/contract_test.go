@@ -188,6 +188,30 @@ func runContract(t *testing.T, newProvider factory) {
 		}
 	})
 
+	t.Run("EmptyValue", func(t *testing.T) {
+		p, _ := newProvider(t)
+		key := uniqueKey(t, "empty")
+		if err := p.Set(key, []byte{}); err != nil {
+			t.Fatal(err)
+		}
+		got, found, err := p.Get(key)
+		if err != nil || !found || len(got) != 0 {
+			t.Fatalf("Get = (%q, %v, %v), want an empty value that is found", got, found, err)
+		}
+	})
+
+	t.Run("ExtendTTLMissingKeyStoresValue", func(t *testing.T) {
+		p, _ := newProvider(t)
+		key := uniqueKey(t, "extend-missing")
+		if err := p.ExtendTTL(key, []byte("v")); err != nil {
+			t.Fatal(err)
+		}
+		got, found, err := p.Get(key)
+		if err != nil || !found || string(got) != "v" {
+			t.Fatalf("Get after ExtendTTL on a missing key = (%q, %v, %v), want the value stored", got, found, err)
+		}
+	})
+
 	t.Run("GetItemTTL", func(t *testing.T) {
 		p, _ := newProvider(t)
 		key := uniqueKey(t, "ttl")

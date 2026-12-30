@@ -3,6 +3,7 @@ package cachego
 import (
 	"context"
 	"log"
+	"sync"
 	"time"
 
 	"dario.cat/mergo"
@@ -41,6 +42,9 @@ type CacheInterface interface {
 // `CacheInterface` interface.
 var CacheInstance CacheInterface
 
+// initMu serialises CacheInit.
+var initMu sync.Mutex
+
 // The function `CacheInit` initializes and returns a cache instance based on the provided
 // configuration.
 func CacheInit(ctx context.Context, cacheConfig config.Config) (CacheInterface, error) {
@@ -48,18 +52,25 @@ func CacheInit(ctx context.Context, cacheConfig config.Config) (CacheInterface, 
 	_, span := tracer.Start(ctx, "CacheInit")
 	defer span.End()
 
-	err := mergo.Merge(&config.DefaultConfig, cacheConfig, mergo.WithOverride)
+	// CacheInit changes package level state, so calls must not overlap.
+	initMu.Lock()
+	defer initMu.Unlock()
+
+	// Merge into a copy and validate it first: a failed call must not leave
+	// a bad value in config.DefaultConfig for the next call.
+	merged := config.DefaultConfig
+	if err := mergo.Merge(&merged, cacheConfig, mergo.WithOverride); err != nil {
+		return nil, err
+	}
+
+	ttl, err := time.ParseDuration(merged.Expiration)
 	if err != nil {
 		return nil, err
 	}
 
-	ttl, err := time.ParseDuration(config.DefaultConfig.Expiration)
-	if err != nil {
-		return nil, err
-	}
-
-	config.DefaultConfig.CTX = ctx
-	config.DefaultConfig.TTL = ttl
+	merged.CTX = ctx
+	merged.TTL = ttl
+	config.DefaultConfig = merged
 
 	switch config.DefaultConfig.Type {
 	case "memory":
