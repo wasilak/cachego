@@ -10,8 +10,8 @@ import (
 // The `Config` type represents the configuration for a cache in Go, including the type,
 // expiration, Redis host, Redis database, and path.
 // @property {string} Type - The "Type" property is used to specify the type of cache to be used. It
-// can be set to values like "memory", "redis", or "file" depending on the desired cache
-// implementation.
+// can be "memory", "file" (or "badger"), "redis" or "valkey". Valkey is wire compatible with
+// Redis, so "valkey" uses the same provider as "redis".
 // @property {string} Expiration - The "Expiration" property in the Config struct represents the
 // duration for which the cache entries will be considered valid before they expire. It is typically
 // specified as a string in a time format, such as "1h" for 1 hour, "30m" for 30 minutes, or

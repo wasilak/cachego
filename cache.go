@@ -79,9 +79,9 @@ func CacheInit(ctx context.Context, cacheConfig config.Config) (CacheInterface, 
 			}
 		}
 
-	case "redis":
+	case "redis", "valkey":
 		{
-			config.DefaultConfig.Tracer = otel.Tracer("RedisCache")
+			config.DefaultConfig.Tracer = otel.Tracer("RedisCache") // Valkey is wire compatible, so it shares this provider
 			CacheInstance = &providers.RedisCache{
 				Address: config.DefaultConfig.RedisHost,
 				DB:      config.DefaultConfig.RedisDB,

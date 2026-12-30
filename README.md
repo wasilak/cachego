@@ -3,3 +3,42 @@
 ![GitHub tag (with filter)](https://img.shields.io/github/v/tag/wasilak/cachego) ![GitHub go.mod Go version (branch & subdirectory of monorepo)](https://img.shields.io/github/go-mod/go-version/wasilak/cachego/main) [![Go Reference](https://pkg.go.dev/badge/github.com/wasilak/cachego.svg)](https://pkg.go.dev/github.com/wasilak/cachego) [![Maintainability](https://api.codeclimate.com/v1/badges/e63630f860e23a082d99/maintainability)](https://codeclimate.com/github/wasilak/cachego/maintainability)
 
 Multi-provider Caching library I've come up with in order unify my apps.
+
+## Supported backends
+
+| `Type`            | Backend                          | Settings used                       |
+| ----------------- | -------------------------------- | ----------------------------------- |
+| `memory`          | In-process memory (go-cache)     | `Expiration`                        |
+| `file`, `badger`  | Local files (Badger)             | `Path`, `Expiration`                |
+| `redis`           | Redis                            | `RedisHost`, `RedisDB`, `Expiration` |
+| `valkey`          | Valkey (uses the Redis client)   | `RedisHost`, `RedisDB`, `Expiration` |
+
+Example with Valkey:
+
+```go
+c, err := cachego.CacheInit(ctx, config.Config{
+	Type:       "valkey",
+	RedisHost:  "127.0.0.1:6379",
+	Expiration: "10m",
+})
+if err != nil {
+	log.Fatal(err)
+}
+
+_ = c.Set("key", []byte("value"))
+value, found, err := c.Get("key")
+```
+
+## Tests
+
+```sh
+go test -race ./...
+```
+
+Redis and Valkey tests run against an in-memory fake by default. To run them against a real server, set the address:
+
+```sh
+docker run -d --rm -p 6379:6379 redis
+docker run -d --rm -p 6380:6379 valkey/valkey
+CACHEGO_TEST_REDIS_ADDR=127.0.0.1:6379 CACHEGO_TEST_VALKEY_ADDR=127.0.0.1:6380 go test ./providers/
+```
