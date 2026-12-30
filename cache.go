@@ -3,6 +3,7 @@ package cachego
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -49,7 +50,8 @@ var CacheInstance CacheInterface
 var initMu sync.Mutex
 
 // The function `CacheInit` initializes and returns a cache instance based on the provided
-// configuration.
+// configuration. It closes the instance from the previous call first, so keep using the returned
+// instance and not an older one. If the new instance fails to start, CacheInstance is nil.
 func CacheInit(ctx context.Context, cacheConfig config.Config) (CacheInterface, error) {
 	tracer := otel.Tracer("Cache")
 	_, span := tracer.Start(ctx, "CacheInit")
@@ -80,6 +82,16 @@ func CacheInit(ctx context.Context, cacheConfig config.Config) (CacheInterface, 
 	merged.CTX = ctx
 	merged.TTL = ttl
 	config.DefaultConfig = merged
+
+	// Close the previous instance before the new one starts: Badger holds a directory lock,
+	// so a second instance on the same path could not open. The old instance is unusable from here on.
+	if CacheInstance != nil {
+		if err := CacheInstance.Close(); err != nil {
+			slog.WarnContext(ctx, "failed to close the previous cache instance", slog.Any("error", err))
+		}
+
+		CacheInstance = nil
+	}
 
 	switch config.DefaultConfig.Type {
 	case "memory":

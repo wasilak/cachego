@@ -306,3 +306,91 @@ func TestCacheInitRedisUnreachableReturnsError(t *testing.T) {
 		t.Errorf("CacheInstance = %T, want nil", cachego.CacheInstance)
 	}
 }
+
+// A new CacheInit closes the previous instance first. Badger would otherwise fail on its directory lock.
+func TestCacheInitClosesPreviousInstance(t *testing.T) {
+	resetGlobals(t)
+	cachego.CacheInstance = nil
+	mr := miniredis.RunT(t)
+
+	first, err := cachego.CacheInit(t.Context(), config.Config{Type: "redis", RedisHost: mr.Addr()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := first.Get("k"); err != nil {
+		t.Fatalf("first instance is not usable: %v", err)
+	}
+
+	second, err := cachego.CacheInit(t.Context(), config.Config{Type: "redis", RedisHost: mr.Addr()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = second.Close() })
+
+	if _, _, err := first.Get("k"); err == nil {
+		t.Error("the previous instance is still open after a new CacheInit")
+	}
+	if _, _, err := second.Get("k"); err != nil {
+		t.Errorf("the new instance is not usable: %v", err)
+	}
+}
+
+func TestCacheInitBadgerTwiceOnSamePath(t *testing.T) {
+	resetGlobals(t)
+	cachego.CacheInstance = nil
+	cfg := config.Config{Type: "badger", Path: t.TempDir()}
+
+	if _, err := cachego.CacheInit(t.Context(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	second, err := cachego.CacheInit(t.Context(), cfg)
+	if err != nil {
+		t.Fatalf("second CacheInit on the same path: %v", err)
+	}
+	t.Cleanup(func() { _ = second.Close() })
+}
+
+// When the new backend cannot start, the old one is already closed, so no half-working cache stays behind.
+func TestCacheInitFailureAfterCloseLeavesNoInstance(t *testing.T) {
+	resetGlobals(t)
+	cachego.CacheInstance = nil
+	mr := miniredis.RunT(t)
+
+	first, err := cachego.CacheInit(t.Context(), config.Config{Type: "redis", RedisHost: mr.Addr()})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := cachego.CacheInit(t.Context(), config.Config{Type: "redis", RedisHost: "127.0.0.1:1"}); err == nil {
+		t.Fatal("expected an error for an unreachable server")
+	}
+	if cachego.CacheInstance != nil {
+		t.Errorf("CacheInstance = %T, want nil", cachego.CacheInstance)
+	}
+	if _, _, err := first.Get("k"); err == nil {
+		t.Error("the previous instance should be closed")
+	}
+}
+
+// A call that fails validation changes nothing, so the old instance stays open and in use.
+func TestCacheInitValidationFailureKeepsPreviousInstance(t *testing.T) {
+	resetGlobals(t)
+	cachego.CacheInstance = nil
+	mr := miniredis.RunT(t)
+
+	first, err := cachego.CacheInit(t.Context(), config.Config{Type: "redis", RedisHost: mr.Addr()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = first.Close() })
+
+	if _, err := cachego.CacheInit(t.Context(), config.Config{Type: "memcached"}); err == nil {
+		t.Fatal("expected an error for an unknown type")
+	}
+	if cachego.CacheInstance != first {
+		t.Error("CacheInstance changed although validation failed")
+	}
+	if err := first.Set("k", []byte("v")); err != nil {
+		t.Errorf("the previous instance was closed by a failed call: %v", err)
+	}
+}

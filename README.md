@@ -37,7 +37,9 @@ value, found, err := c.Get("key")
 - `Expiration` is not a valid duration,
 - the backend cannot start: Badger cannot open `Path`, or a Redis or Valkey server does not answer a ping within 5 seconds.
 
-A failed call changes nothing: `CacheInstance` and `config.DefaultConfig` keep their old values.
+A call that fails because of the arguments (unknown `Type`, bad `Expiration`) changes nothing: `CacheInstance` and `config.DefaultConfig` keep their old values.
+
+Each `CacheInit` call closes the instance from the previous call first, because Badger allows only one open database per directory. Keep using the instance you got from the latest call. If the backend of the new call cannot start, `CacheInstance` is `nil` and the old one stays closed.
 
 Call `Close` when you are done. It releases the Badger directory lock or the Redis connections, and it is safe to call twice. For `memory` it does nothing.
 
