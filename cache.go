@@ -49,7 +49,8 @@ var CacheInstance CacheInterface
 // initMu serialises CacheInit.
 var initMu sync.Mutex
 
-// instanceMu guards writes to CacheInstance and reads through GetCacheInstance.
+// instanceMu guards writes to CacheInstance and config.DefaultConfig and reads through
+// GetCacheInstance and GetDefaultConfig.
 var instanceMu sync.RWMutex
 
 // GetCacheInstance returns CacheInstance and is safe to call while CacheInit runs in another
@@ -59,6 +60,15 @@ func GetCacheInstance() CacheInterface {
 	defer instanceMu.RUnlock()
 
 	return CacheInstance
+}
+
+// GetDefaultConfig returns config.DefaultConfig and is safe to call while CacheInit runs in
+// another goroutine. Reading the config.DefaultConfig variable directly is not synchronised.
+func GetDefaultConfig() config.Config {
+	instanceMu.RLock()
+	defer instanceMu.RUnlock()
+
+	return config.DefaultConfig
 }
 
 // setCacheInstance replaces CacheInstance under the write lock.
@@ -176,8 +186,10 @@ func CacheInit(ctx context.Context, cacheConfig config.Config) (CacheInterface, 
 	}
 
 	// Only a successful start updates the defaults: a failed call must leave them as they were.
+	instanceMu.Lock()
 	config.DefaultConfig = merged
-	setCacheInstance(instance)
+	CacheInstance = instance
+	instanceMu.Unlock()
 
 	return instance, nil
 }

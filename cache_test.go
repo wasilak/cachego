@@ -533,3 +533,22 @@ func TestExpirationZeroMeansNoExpiry(t *testing.T) {
 		})
 	}
 }
+
+// Run with -race: reading the defaults must be safe while CacheInit stores new ones.
+func TestDefaultConfigAccessorRace(t *testing.T) {
+	resetGlobals(t)
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for range 20 {
+				_ = cachego.GetDefaultConfig()
+			}
+		})
+		wg.Go(func() {
+			if _, err := cachego.CacheInit(t.Context(), config.Config{Type: "memory"}); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+}
