@@ -96,7 +96,10 @@ func CacheInit(ctx context.Context, cacheConfig config.Config) (CacheInterface, 
 
 	}
 
-	CacheInstance.Init()
+	if err := CacheInstance.Init(); err != nil {
+		CacheInstance = nil
+		return nil, err
+	}
 
 	return CacheInstance, nil
 }

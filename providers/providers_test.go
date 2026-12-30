@@ -1,7 +1,9 @@
 package providers_test
 
 import (
+	"bytes"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -188,6 +190,36 @@ func TestRedisExtendTTLOnMissingKeyIsNoop(t *testing.T) {
 	}
 	if _, found, _ := p.Get("nope"); found {
 		t.Fatal("ExtendTTL must not create a key in Redis")
+	}
+}
+
+func TestBadgerExtendTTLReturnsSetError(t *testing.T) {
+	p, _ := badgerFactory(t)
+	b := p.(*providers.BadgerCache)
+	// A key over the badger size limit makes Set fail.
+	if err := b.ExtendTTL(strings.Repeat("k", 70000), []byte("v")); err == nil {
+		t.Fatal("ExtendTTL must return the Set error")
+	}
+}
+
+func TestBadgerGetValueSurvivesLaterWrites(t *testing.T) {
+	p, _ := badgerFactory(t)
+	b := p.(*providers.BadgerCache)
+	want := bytes.Repeat([]byte("a"), 64)
+	if err := b.Set("k", want); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := b.Get("k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Scribble over whatever backing memory badger handed out.
+	for i := range got {
+		got[i] = 'z'
+	}
+	again, _, _ := b.Get("k")
+	if !bytes.Equal(again, want) {
+		t.Fatalf("returned slice aliases the store: second Get = %q", again)
 	}
 }
 

@@ -92,7 +92,5 @@ func (c *GoCache) ExtendTTL(cacheKey string, item []byte) error {
 	_, span := c.Config.Tracer.Start(c.Config.CTX, "ExtendTTL")
 	defer span.End()
 
-	c.Set(cacheKey, item)
-
-	return nil
+	return c.Set(cacheKey, item)
 }

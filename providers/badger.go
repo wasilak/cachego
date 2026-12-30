@@ -128,6 +128,10 @@ func (c *BadgerCache) GetItemTTL(cacheKey string) (time.Duration, bool, error) {
 		return difference, false, err
 	}
 
+	if ttl.IsZero() {
+		return difference, false, nil
+	}
+
 	now := time.Now()
 	difference = ttl.Sub(now)
 
@@ -141,9 +145,7 @@ func (c *BadgerCache) ExtendTTL(cacheKey string, item []byte) error {
 	_, span := c.Config.Tracer.Start(c.Config.CTX, "ExtendTTL")
 	defer span.End()
 
-	c.Set(cacheKey, item)
-
-	return nil
+	return c.Set(cacheKey, item)
 }
 
 // The `retrieveFromCache` function is used to retrieve an item from the cache based on a given cache
@@ -184,7 +186,7 @@ func (c *BadgerCache) retrieveFromCache(cacheKey string) ([]byte, time.Time, err
 	}
 
 	err = itemContent.Value(func(val []byte) error {
-		itemValue = val
+		itemValue = append([]byte(nil), val...)
 		return nil
 	})
 

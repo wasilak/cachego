@@ -203,6 +203,14 @@ func runContract(t *testing.T, newProvider factory) {
 		}
 	})
 
+	t.Run("GetItemTTLMissingKey", func(t *testing.T) {
+		p, _ := newProvider(t)
+		ttl, found, err := p.GetItemTTL(uniqueKey(t, "nottl"))
+		if err != nil || found {
+			t.Fatalf("GetItemTTL on missing key = (%v, %v, %v), want found=false, nil error", ttl, found, err)
+		}
+	})
+
 	t.Run("Expiry", func(t *testing.T) {
 		t.Parallel()
 		p, advance := newProvider(t)

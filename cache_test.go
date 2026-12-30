@@ -237,18 +237,22 @@ func TestCacheInitMergeBehaviour(t *testing.T) {
 	})
 }
 
-func TestCacheInitBadgerFailureIsSilent(t *testing.T) {
+func TestCacheInitBadgerFailureReturnsError(t *testing.T) {
 	resetGlobals(t)
+	cachego.CacheInstance = nil
 	file := t.TempDir() + "/not-a-dir"
 	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c, err := cachego.CacheInit(t.Context(), config.Config{Type: "file", Path: file})
-	if err != nil {
-		t.Skip("CacheInit now reports Init errors; update this test")
+	if err == nil {
+		t.Fatal("CacheInit must return the Init error")
 	}
-	if b := c.(*providers.BadgerCache); b.Cache != nil {
-		t.Fatal("expected a nil badger handle after failed Init")
+	if c != nil {
+		t.Fatalf("CacheInit returned a half-initialised instance: %T", c)
+	}
+	if cachego.CacheInstance != nil {
+		t.Fatalf("CacheInstance left half-initialised: %T", cachego.CacheInstance)
 	}
 }
 

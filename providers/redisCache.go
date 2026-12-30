@@ -100,6 +100,11 @@ func (c *RedisCache) GetItemTTL(cacheKey string) (time.Duration, bool, error) {
 		return item, false, err
 	}
 
+	// Redis TTL returns -2 for a missing key and -1 for a key without expiry.
+	if item == -2*time.Nanosecond {
+		return 0, false, nil
+	}
+
 	return item, true, nil
 }
 
