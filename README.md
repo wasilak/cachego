@@ -77,6 +77,40 @@ Call `Close` when you are done. It releases the Badger directory lock or the Red
 defer c.Close()
 ```
 
+## Typed values and `GetOrLoad`
+
+`CacheInterface` stores `[]byte`. `Typed[T]` stores your own type as JSON and adds `GetOrLoad`:
+
+```go
+users := cachego.NewTyped[User](cache)
+
+user, err := users.GetOrLoad(ctx, "user:1", func(ctx context.Context) (User, error) {
+	return loadUserFromDatabase(ctx, 1) // runs only on a miss
+})
+```
+
+- When many goroutines miss on the same key at once, the loader runs once and all of them get its result (singleflight).
+- An error from the loader is returned and not cached.
+- A stored value that no longer decodes into `T` (for example after you changed the struct) counts as a miss and is replaced.
+- If storing the loaded value fails, you still get the value and the failure is logged.
+- `Typed` does not own the cache: you still call `Close` on the cache.
+
+`GetOrLoad` counts lookups in the OpenTelemetry counter `cachego.requests`, with the attribute `result` set to `hit` or `miss`. It uses the global meter provider, so it reports nothing until you install one (for example with [otelgo](https://github.com/wasilak/otelgo)). A hit ratio is `sum(rate(cachego_requests_total{result="hit"}[5m])) / sum(rate(cachego_requests_total[5m]))` in Prometheus.
+
+## Examples
+
+Runnable programs are in [`examples/`](examples):
+
+| Example | Shows |
+| --- | --- |
+| [`examples/typed`](examples/typed) | `New`, `Typed[T]` and `GetOrLoad` in memory |
+| [`examples/file`](examples/file) | A Badger cache on disk that survives a restart |
+| [`examples/redis`](examples/redis) | Redis or Valkey, with an optional password |
+
+```sh
+go run ./examples/typed
+```
+
 ## Tests
 
 ```sh
